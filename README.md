@@ -2,6 +2,10 @@
 
 Các mod cá nhân cho Claude Code (bản chạy trong terminal).
 
+
+<img width="1249" height="840" alt="Screenshot 2026-12-07 at 08 55 14" src="https://github.com/user-attachments/assets/2cd14bf3-a80c-4532-8c81-20ba64780e32" />
+
+
 | Thư mục | Là gì |
 | --- | --- |
 | `plugins/chat-history/` | Sidebar "Lịch sử chat": liệt kê tối đa 60 phiên gần nhất của dự án đang mở, bấm một dòng để mở lại phiên đó. Lệnh `/history` mở sidebar. |
