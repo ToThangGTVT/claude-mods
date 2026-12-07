@@ -13,6 +13,32 @@ dir=$(echo "$input" | jq -r '.workspace.current_dir // .cwd // empty')
 dir=${dir:+$(basename "$dir")}
 dir=${dir:---}
 
+# Project badge: background colour derived from the name (CRC32 -> HSL -> 24-bit).
+# 360 hues x 3 lightness x 3 saturation levels, so distinct names rarely share a colour.
+# Text is black or white, whichever reads better on that background.
+badge() {
+  local h
+  h=$(printf '%s' "$1" | cksum | cut -d' ' -f1)
+  awk -v h="$h" -v name="$1" 'BEGIN {
+    hue = h % 360
+    l = (int(h / 360) % 3) * 0.10 + 0.38
+    s = (int(h / 1080) % 3) * 0.15 + 0.50
+    c = (1 - (2*l - 1 < 0 ? 1 - 2*l : 2*l - 1)) * s
+    hp = hue / 60
+    x = c * (1 - ((hp % 2) - 1 < 0 ? 1 - (hp % 2) : (hp % 2) - 1))
+    if (hp < 1)      { r = c; g = x; b = 0 }
+    else if (hp < 2) { r = x; g = c; b = 0 }
+    else if (hp < 3) { r = 0; g = c; b = x }
+    else if (hp < 4) { r = 0; g = x; b = c }
+    else if (hp < 5) { r = x; g = 0; b = c }
+    else             { r = c; g = 0; b = x }
+    m = l - c / 2
+    R = int((r + m) * 255 + 0.5); G = int((g + m) * 255 + 0.5); B = int((b + m) * 255 + 0.5)
+    fg = (0.299*R + 0.587*G + 0.114*B > 150) ? "30" : "97"
+    printf "\033[1;%s;48;2;%d;%d;%dm %s \033[0m", fg, R, G, B, name
+  }'
+}
+
 fmt_tok() {
   awk -v n="$1" 'BEGIN{ if (n>=1000000) printf "%.1fM", n/1000000; else if (n>=1000) printf "%.0fk", n/1000; else printf "%d", n }'
 }
@@ -67,4 +93,4 @@ limit() {
   echo "$out"
 }
 
-echo "$model | $dir | $ctx | $(limit 5h five_hour) | $(limit 7d seven_day)"
+echo "$model | $(badge "$dir") | $ctx | $(limit 5h five_hour) | $(limit 7d seven_day)"
