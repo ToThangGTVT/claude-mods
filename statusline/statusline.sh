@@ -1,5 +1,5 @@
 #!/bin/bash
-# Claude Code status line: model | dir | ctx bar | 5h bar | 7d bar
+# Claude Code status line: model (effort) | dir | ctx bar | 5h bar | 7d bar
 input=$(cat)
 
 RST=$'\e[0m'; DIM=$'\e[2m'
@@ -7,6 +7,8 @@ GREEN=$'\e[32m'; YELLOW=$'\e[33m'; RED=$'\e[31m'
 WIDTH=10
 
 model=$(echo "$input" | jq -r '.model.display_name // "--"')
+effort=$(echo "$input" | jq -r '.effort.level // empty')
+[ -n "$effort" ] && model="$model ${DIM}(${effort})${RST}"
 dir=$(echo "$input" | jq -r '.workspace.current_dir // .cwd // empty')
 dir=${dir:+$(basename "$dir")}
 dir=${dir:---}
