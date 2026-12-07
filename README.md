@@ -9,7 +9,7 @@ Các mod cá nhân cho Claude Code (bản chạy trong terminal).
 | Thư mục | Là gì |
 | --- | --- |
 | `plugins/chat-history/` | Sidebar "Lịch sử chat": liệt kê tối đa 60 phiên gần nhất của dự án đang mở, bấm một dòng để mở lại phiên đó. Lệnh `/history` mở sidebar. |
-| `statusline/statusline.sh` | Status line: model, thư mục, thanh context, thanh giới hạn 5 giờ và 7 ngày (xanh dưới 50%, vàng 50–79%, đỏ từ 80%). |
+| `statusline/statusline.sh` | Status line: model, tên dự án (nền màu riêng theo tên), thanh context, thanh giới hạn 5 giờ và 7 ngày (xanh dưới 50%, vàng 50–79%, đỏ từ 80%). |
 | `.claude-plugin/marketplace.json` | Biến thư mục này thành một marketplace cục bộ để `claude plugin install` cài từ đây. |
 
 ## Cài
@@ -18,11 +18,23 @@ Các mod cá nhân cho Claude Code (bản chạy trong terminal).
 bash ~/claude-mods/install.sh
 ```
 
-Script làm ba việc:
+Script tự tìm mọi thư mục cấu hình Claude trên máy và cài vào từng cái, nên dùng được cả máy chỉ có `~/.claude` lẫn máy có nhiều môi trường (`~/.claude-work`, `~/.claude-personal`…). Nó tìm:
+
+- `$CLAUDE_CONFIG_DIR`, nếu biến này trỏ tới thư mục có thật.
+- `~/.claude` và mọi `~/.claude-*` có `history.jsonl`, `projects/` hoặc `plugins/`. Thư mục của tool khác (ví dụ `~/.claude-mem`) bị bỏ qua.
+- Không thấy thư mục nào thì dùng `~/.claude`.
+
+Muốn chỉ cài vào vài thư mục thì truyền tên chúng:
+
+```
+bash ~/claude-mods/install.sh ~/.claude-work
+```
+
+Với mỗi thư mục, script:
 
 1. Gỡ bản cài cũ `chat-history@local-mods` nếu có.
 2. Thêm thư mục này làm marketplace `claude-mods` và cài `chat-history` ở cấp user.
-3. Đặt `statusLine` trong `~/.claude/settings.json` chạy `statusline/statusline.sh` của dự án này (lưu bản cũ ở `settings.json.bak`).
+3. Đặt `statusLine` trong `settings.json` chạy `statusline/statusline.sh` của dự án này. Bản cũ được lưu thành `settings.json.bak.<ngày-giờ>`, mỗi lần chạy một bản riêng. Nếu `settings.json` không phải JSON hợp lệ thì để nguyên và báo lỗi.
 
 Sau đó chạy `/reload-plugins` trong Claude Code, hoặc mở lại `claude`.
 
