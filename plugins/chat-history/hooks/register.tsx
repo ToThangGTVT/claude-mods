@@ -1,22 +1,34 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { SessionRow } from '../types'
+import type { ProjectRow, SessionRow } from '../types'
 
 const PANE = 'chat-history'
 const TITLE = 'Lịch sử chat'
 // Dock width in terminal columns: about half the default share (the engine's floor is 24).
 const COLUMNS = 36
 const MAX_SESSIONS = 60
+const MAX_PROJECTS = 40
+// The session's age: a theme key, dimmed, so it reads apart from the grey titles.
+const AGE_COLOR = 'suggestion'
 const HEAD_BYTES = 96 * 1024
 const TAIL_BYTES = 64 * 1024
 
+// The sessions of the project the sidebar shows.
 const sessions = atom({ plugin: 'chat-history', key: 'sessions' } as const, [], {
   shape: 'sessions-1',
 })
+// Every project with saved sessions, most recently used first.
+const projects = atom({ plugin: 'chat-history', key: 'projects' } as const, [], {
+  shape: 'projects-1',
+})
+// The `dir` of the project shown; '' for the session's own.
+const viewed = atom({ plugin: 'chat-history', key: 'viewed' } as const, '')
 
-// Parsed rows by file, kept while the file's mtime stays the same.
+// Parsed rows by file path, kept while the file's mtime stays the same.
 const cache = new Map<string, { mtimeMs: number; row: SessionRow | null }>()
+// Each project folder's working directory, once a transcript has said it.
+const projectCwd = new Map<string, string>()
 
 type Line = {
   type?: string
@@ -76,10 +88,18 @@ const ago = (ms: number): string => {
 const cut = (text: string, width: number): string =>
   text.length <= width ? text : `${text.slice(0, Math.max(1, width - 1))}…`
 
-async function refresh($: EngineInterface): Promise<void> {
+const dirname = (path: string) => path.slice(0, path.lastIndexOf('/'))
+const basename = (path: string) => path.slice(path.lastIndexOf('/') + 1)
+
+// The folder of this session's transcripts and the `projects` folder that holds it.
+async function where($: EngineInterface) {
   const { transcriptPath } = await $.session.info()
-  if (!transcriptPath) return
-  const dir = transcriptPath.slice(0, transcriptPath.lastIndexOf('/'))
+  if (!transcriptPath) return undefined
+  const own = dirname(transcriptPath)
+  return { own, ownDir: basename(own), root: dirname(own) }
+}
+
+async function readSessions($: EngineInterface, dir: string): Promise<SessionRow[]> {
   const files = (await $.fs.list(dir))
     .filter(f => f.kind === 'file' && f.name.endsWith('.jsonl'))
     .sort((a, b) => b.mtimeMs - a.mtimeMs)
@@ -87,12 +107,12 @@ async function refresh($: EngineInterface): Promise<void> {
 
   const rows: SessionRow[] = []
   for (const file of files) {
-    const held = cache.get(file.name)
+    const path = `${dir}/${file.name}`
+    const held = cache.get(path)
     if (held !== undefined && held.mtimeMs === file.mtimeMs) {
       if (held.row) rows.push(held.row)
       continue
     }
-    const path = `${dir}/${file.name}`
     let row: SessionRow | null = null
     try {
       const head = parseLines(await $.fs.read(path, { length: HEAD_BYTES }), false)
@@ -121,26 +141,135 @@ async function refresh($: EngineInterface): Promise<void> {
     } catch {
       row = null
     }
-    cache.set(file.name, { mtimeMs: file.mtimeMs, row })
+    cache.set(path, { mtimeMs: file.mtimeMs, row })
     if (row) rows.push(row)
   }
+  return rows
+}
+
+// The sessions of the project in view.
+async function refresh($: EngineInterface): Promise<void> {
+  const at = await where($)
+  if (!at) return
+  const dir = (await read($, viewed)) || at.ownDir
+  const rows = await readSessions($, `${at.root}/${dir}`).catch(() => [])
   await update($, sessions, () => rows)
 }
 
+const CWD = /"cwd":"((?:[^"\\]|\\.)*)"/
+
+// Every project folder with a transcript, newest first.
+async function refreshProjects($: EngineInterface): Promise<void> {
+  const at = await where($)
+  if (!at) return
+  const rows: ProjectRow[] = []
+  for (const entry of await $.fs.list(at.root)) {
+    if (entry.kind !== 'dir') continue
+    // Claude's own scratch workspaces are not projects a person returns to.
+    if (entry.name.includes('-Library-Application-Support-Claude-')) continue
+    const dir = `${at.root}/${entry.name}`
+    const files = (await $.fs.list(dir).catch(() => []))
+      .filter(f => f.kind === 'file' && f.name.endsWith('.jsonl'))
+      .sort((a, b) => b.mtimeMs - a.mtimeMs)
+    const newest = files[0]
+    if (newest === undefined) continue
+    let cwd = projectCwd.get(entry.name)
+    if (cwd === undefined) {
+      try {
+        const found = CWD.exec(await $.fs.read(`${dir}/${newest.name}`, { length: 32 * 1024 }))
+        if (found) {
+          cwd = JSON.parse(`"${found[1]}"`) as string
+          projectCwd.set(entry.name, cwd)
+        }
+      } catch {
+        // unreadable: shown by folder name, not openable
+      }
+    }
+    rows.push({
+      dir: entry.name,
+      cwd,
+      name: cwd ? basename(cwd) || cwd : entry.name,
+      mtimeMs: newest.mtimeMs,
+    })
+  }
+  rows.sort((a, b) => b.mtimeMs - a.mtimeMs)
+  const kept = rows.slice(0, MAX_PROJECTS)
+  const own = rows.find(r => r.dir === at.ownDir)
+  if (own && !kept.includes(own)) kept.push(own)
+  await update($, projects, () => kept)
+}
+
+// Shows the project `delta` steps along the list, wrapping around.
+async function step($: EngineInterface, delta: number): Promise<void> {
+  const at = await where($)
+  const list = await read($, projects)
+  if (!at || list.length === 0) return
+  const shown = (await read($, viewed)) || at.ownDir
+  const index = Math.max(0, list.findIndex(p => p.dir === shown))
+  const target = list[(index + delta + list.length) % list.length]
+  if (target === undefined) return
+  await update($, viewed, () => (target.dir === at.ownDir ? '' : target.dir))
+  await refresh($)
+}
+
+const shellQuote = (text: string) => `'${text.replace(/'/g, `'\\''`)}'`
+const appleQuote = (text: string) => text.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+
+// Opens Claude in another project in a new Terminal window: resuming `id`, or a new session.
+async function openElsewhere($: EngineInterface, project: ProjectRow, id?: string): Promise<void> {
+  const at = await where($)
+  if (!at) return
+  if (project.cwd === undefined) {
+    $.ui.toast(`Không biết thư mục của dự án ${project.name}.`)
+    return
+  }
+  // Point the new window at this session's config dir, unless it is the default one.
+  const configDir = dirname(at.root)
+  const env = configDir.endsWith('/.claude') ? '' : `CLAUDE_CONFIG_DIR=${shellQuote(configDir)} `
+  const resume = id === undefined ? '' : ` --resume ${shellQuote(id)}`
+  const command = `cd ${shellQuote(project.cwd)} && ${env}claude${resume}`
+
+  const { sysname } = await $.session.machine()
+  if (sysname !== 'Darwin') {
+    await $.ui.copy({ text: command })
+    $.ui.toast('Đã chép lệnh mở phiên vào clipboard.')
+    return
+  }
+  const result = await $.process.run([
+    'osascript',
+    '-e',
+    `tell application "Terminal" to do script "${appleQuote(command)}"`,
+    '-e',
+    'tell application "Terminal" to activate',
+  ])
+  if (result.exitCode === 0) $.ui.toast(`Đã mở ${project.name} trong cửa sổ Terminal mới.`)
+  else $.ui.toast(`Không mở được Terminal: ${result.stderr.trim() || result.exitCode}`)
+}
+
+async function reopen($: EngineInterface): Promise<void> {
+  await $.ui.open({ id: PANE, title: TITLE, columns: COLUMNS })
+}
+
+async function refreshAll($: EngineInterface): Promise<void> {
+  await refreshProjects($).catch(() => undefined)
+  await refresh($).catch(() => undefined)
+}
+
 export const register: Register = on => {
+
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'history',
-      description: 'Mở sidebar lịch sử chat của dự án này',
+      description: 'Mở sidebar lịch sử chat (đổi dự án bằng ‹ ›)',
     })
-    void $.ui.open({ id: PANE, title: TITLE, columns: COLUMNS })
-    void refresh($).catch(() => undefined)
+    void reopen($)
+    void refreshAll($)
     return next(e)
   })
 
   on('command.run', { command: 'history' }, async $ => {
-    await refresh($).catch(() => undefined)
-    await $.ui.open({ id: PANE, title: TITLE, columns: COLUMNS })
+    await refreshAll($)
+    await reopen($)
     return { text: 'Đã mở sidebar lịch sử chat.' }
   })
 
@@ -154,54 +283,99 @@ export const register: Register = on => {
     const done = await next(e)
     void refresh($).catch(() => undefined)
     // A /resume typed by hand can drop the pane too; ask for it back.
-    void $.ui.open({ id: PANE, title: TITLE, columns: COLUMNS }).catch(() => undefined)
+    void reopen($).catch(() => undefined)
     return done
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text, Button } = $.ui.resolve(e)
+    const at = await where($)
     const list = await read($, sessions)
+    const projectList = await read($, projects)
+    const shownDir = (await read($, viewed)) || at?.ownDir
+    const isOwn = at === undefined || shownDir === at.ownDir
+    const project = projectList.find(p => p.dir === shownDir)
+    const projectName = project?.name ?? basename(await $.session.cwd())
     const current = await $.session.id()
     const width = Math.max(16, e.props.bodyColumns)
 
-    const resume = (id: string) =>
+    // Same project: swap this session in place. The swap can drop the pane; reopen it.
+    const resumeHere = (id?: string) =>
       $.session
-        .load({ id })
+        // No id: an empty conversation, as /clear starts.
+        .load(id === undefined ? { messages: [] } : { id })
         .then(async r => {
           if (r.skip !== undefined) $.ui.toast(`Không mở được: ${r.skip}`)
-          // The swap can drop the pane; reopen it from the press so it seats at any width.
           await refresh($).catch(() => undefined)
-          await $.ui.open({ id: PANE, title: TITLE, columns: COLUMNS })
+          await reopen($)
         })
-        .catch(() => {
-          $.ui.toast('Không mở được phiên này (đang chạy lượt hoặc có hộp thoại).')
-          return $.ui.open({ id: PANE, title: TITLE, columns: COLUMNS })
+        .catch((err: unknown) => {
+          const why = err instanceof Error ? err.message : String(err)
+          $.ui.toast(`Không mở được (Claude đang chạy lượt hoặc có hộp thoại?): ${why}`)
+          return reopen($)
         })
         .catch(() => undefined)
+
+    const open = (id?: string) => {
+      if (isOwn) return resumeHere(id)
+      if (project === undefined) return undefined
+      return openElsewhere($, project, id).catch(() => $.ui.toast('Không mở được dự án này.'))
+    }
 
     return (
       <Box flexDirection="column">
         <Box flexDirection="row" justifyContent="space-between">
-          <Text dimColor>{list.length} phiên</Text>
-          <Button key="refresh" plain dimColor onPress={() => refresh($)}>
-            ↻ làm mới
+          <Box flexDirection="row">
+            <Button key="prev" plain onPress={() => step($, -1)}>
+              ‹
+            </Button>
+            <Text bold={isOwn}> {cut(projectName, width - 8)} </Text>
+            <Button key="next" plain onPress={() => step($, 1)}>
+              ›
+            </Button>
+          </Box>
+          <Button key="refresh" plain dimColor onPress={() => refreshAll($)}>
+            ↻
+          </Button>
+        </Box>
+        <Box flexDirection="row" justifyContent="space-between">
+          <Text dimColor>
+            {list.length} phiên{isOwn ? '' : ' · mở ở cửa sổ mới'}
+          </Text>
+          <Button key="new" plain dimColor onPress={() => open()}>
+            + mới
           </Button>
         </Box>
         <Box flexDirection="column" overflowY="scroll">
           {list.length === 0 && <Text dimColor>Chưa có phiên nào.</Text>}
           {list.map(row => {
-            const isCurrent = row.id === current
+            const isCurrent = isOwn && row.id === current
             const when = isCurrent ? 'đang mở' : ago(row.mtimeMs)
-            const room = width - when.length - 3
+            // A card: the title wraps to two rows at most, the age stays in its own column.
             return (
               <Button
                 key={`s-${row.id}`}
+                label={row.title}
                 plain
-                dimColor={!isCurrent}
-                onPress={() => (isCurrent ? undefined : resume(row.id))}
+                onPress={() => (isCurrent ? undefined : open(row.id))}
               >
-                {isCurrent ? '● ' : '  '}
-                {cut(row.title, room)} <Text dimColor>{when}</Text>
+                <Box flexDirection="row">
+                  <Box flexShrink={0}>
+                    <Text bold={isCurrent} dimColor={!isCurrent}>
+                      {isCurrent ? '● ' : '○ '}
+                    </Text>
+                  </Box>
+                  <Box flexGrow={1} flexShrink={1}>
+                    <Text bold={isCurrent} dimColor={!isCurrent} maxLines={2}>
+                      {row.title}
+                    </Text>
+                  </Box>
+                  <Box flexShrink={0} marginLeft={1}>
+                    <Text color={AGE_COLOR} dimColor>
+                      {when}
+                    </Text>
+                  </Box>
+                </Box>
               </Button>
             )
           })}
