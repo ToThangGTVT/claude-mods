@@ -2,9 +2,9 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { ProjectRow, SessionRow } from '../types'
+import { type Lang, type Strings, STRINGS, matchLang } from './i18n.js'
 
 const PANE = 'chat-history'
-const TITLE = 'Lịch sử chat'
 // Dock width in terminal columns: about half the default share (the engine's floor is 24).
 const COLUMNS = 36
 const MAX_SESSIONS = 60
@@ -24,6 +24,8 @@ const projects = atom({ plugin: 'chat-history', key: 'projects' } as const, [], 
 })
 // The `dir` of the project shown; '' for the session's own.
 const viewed = atom({ plugin: 'chat-history', key: 'viewed' } as const, '')
+// Whether the person closed the pane: it stays closed until /history-tab.
+const hidden = atom({ plugin: 'chat-history', key: 'hidden' } as const, false)
 
 // Parsed rows by file path, kept while the file's mtime stays the same.
 const cache = new Map<string, { mtimeMs: number; row: SessionRow | null }>()
@@ -73,17 +75,48 @@ const promptText = (content: unknown): string | undefined => {
   return undefined
 }
 
-const ago = (ms: number): string => {
+const ago = (t: Strings, ms: number): string => {
   const min = Math.floor((Date.now() - ms) / 60000)
-  if (min < 1) return 'vừa xong'
-  if (min < 60) return `${min} phút`
+  if (min < 1) return t.justNow
+  if (min < 60) return t.minutes(min)
   const hours = Math.floor(min / 60)
-  if (hours < 24) return `${hours} giờ`
+  if (hours < 24) return t.hours(hours)
   const days = Math.floor(hours / 24)
-  if (days < 7) return `${days} ngày`
+  if (days < 7) return t.days(days)
   const d = new Date(ms)
-  return `${d.getDate()}/${d.getMonth() + 1}`
+  return t.date(d.getDate(), d.getMonth() + 1)
 }
+
+// The `language` option: a language code, or 'auto' to follow Claude Code and the system.
+let chosen = 'auto'
+let resolving: Promise<Strings> | undefined
+
+// The option's language; else Claude Code's own `language` setting; else the locale; else English.
+async function detect($: EngineInterface): Promise<Lang> {
+  const fixed = chosen === 'auto' ? undefined : matchLang(chosen)
+  if (fixed !== undefined) return fixed
+  try {
+    const row = (await $.config.list()).find(r => r.key === 'language')
+    const own = typeof row?.value === 'string' ? matchLang(row.value) : undefined
+    if (own !== undefined) return own
+  } catch {
+    // no such setting here
+  }
+  for (const value of [
+    await $.env.get('LC_ALL'),
+    await $.env.get('LC_MESSAGES'),
+    await $.env.get('LANG'),
+  ]) {
+    const lang = matchLang(value)
+    if (lang !== undefined) return lang
+  }
+  return 'en'
+}
+
+const strings = ($: EngineInterface): Promise<Strings> =>
+  (resolving ??= detect($)
+    .catch(() => 'en' as const)
+    .then(lang => STRINGS[lang]))
 
 const cut = (text: string, width: number): string =>
   text.length <= width ? text : `${text.slice(0, Math.max(1, width - 1))}…`
@@ -220,7 +253,7 @@ async function openElsewhere($: EngineInterface, project: ProjectRow, id?: strin
   const at = await where($)
   if (!at) return
   if (project.cwd === undefined) {
-    $.ui.toast(`Không biết thư mục của dự án ${project.name}.`)
+    $.ui.toast((await strings($)).noCwd(project.name))
     return
   }
   // Point the new window at this session's config dir, unless it is the default one.
@@ -232,7 +265,7 @@ async function openElsewhere($: EngineInterface, project: ProjectRow, id?: strin
   const { sysname } = await $.session.machine()
   if (sysname !== 'Darwin') {
     await $.ui.copy({ text: command })
-    $.ui.toast('Đã chép lệnh mở phiên vào clipboard.')
+    $.ui.toast((await strings($)).copied)
     return
   }
   const result = await $.process.run([
@@ -242,12 +275,15 @@ async function openElsewhere($: EngineInterface, project: ProjectRow, id?: strin
     '-e',
     'tell application "Terminal" to activate',
   ])
-  if (result.exitCode === 0) $.ui.toast(`Đã mở ${project.name} trong cửa sổ Terminal mới.`)
-  else $.ui.toast(`Không mở được Terminal: ${result.stderr.trim() || result.exitCode}`)
+  const t = await strings($)
+  if (result.exitCode === 0) $.ui.toast(t.openedIn(project.name))
+  else $.ui.toast(t.terminalFailed(result.stderr.trim() || String(result.exitCode)))
 }
 
+// Opens the pane again, unless the person closed it.
 async function reopen($: EngineInterface): Promise<void> {
-  await $.ui.open({ id: PANE, title: TITLE, columns: COLUMNS })
+  if (await read($, hidden)) return
+  await $.ui.open({ id: PANE, title: (await strings($)).title, columns: COLUMNS })
 }
 
 async function refreshAll($: EngineInterface): Promise<void> {
@@ -255,22 +291,33 @@ async function refreshAll($: EngineInterface): Promise<void> {
   await refresh($).catch(() => undefined)
 }
 
-export const register: Register = on => {
+export const register: Register = (on, options) => {
+  chosen = typeof options.language === 'string' ? options.language : 'auto'
+  resolving = undefined
 
   on('session.start', async ($, e, next) => {
     await $.command.register({
-      name: 'history',
-      description: 'Mở sidebar lịch sử chat (đổi dự án bằng ‹ ›)',
+      name: 'history-tab',
+      description: (await strings($)).commandDescription,
     })
     void reopen($)
     void refreshAll($)
     return next(e)
   })
 
-  on('command.run', { command: 'history' }, async $ => {
+  // Shows the sidebar again, at any width.
+  on('command.run', { command: 'history-tab' }, async $ => {
+    await update($, hidden, () => false)
     await refreshAll($)
     await reopen($)
-    return { text: 'Đã mở sidebar lịch sử chat.' }
+    return { text: (await strings($)).opened }
+  })
+
+  // The person's × hides the sidebar until /history-tab.
+  on('ui.close', async ($, e, next) => {
+    const done = await next(e)
+    if (e.id === PANE && e.origin.kind === 'person') await update($, hidden, () => true)
+    return done
   })
 
   on('turn.complete', async ($, e, next) => {
@@ -289,6 +336,7 @@ export const register: Register = on => {
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text, Button } = $.ui.resolve(e)
+    const t = await strings($)
     const at = await where($)
     const list = await read($, sessions)
     const projectList = await read($, projects)
@@ -305,13 +353,13 @@ export const register: Register = on => {
         // No id: an empty conversation, as /clear starts.
         .load(id === undefined ? { messages: [] } : { id })
         .then(async r => {
-          if (r.skip !== undefined) $.ui.toast(`Không mở được: ${r.skip}`)
+          if (r.skip !== undefined) $.ui.toast(t.loadSkipped(r.skip))
           await refresh($).catch(() => undefined)
           await reopen($)
         })
         .catch((err: unknown) => {
           const why = err instanceof Error ? err.message : String(err)
-          $.ui.toast(`Không mở được (Claude đang chạy lượt hoặc có hộp thoại?): ${why}`)
+          $.ui.toast(t.loadFailed(why))
           return reopen($)
         })
         .catch(() => undefined)
@@ -319,7 +367,7 @@ export const register: Register = on => {
     const open = (id?: string) => {
       if (isOwn) return resumeHere(id)
       if (project === undefined) return undefined
-      return openElsewhere($, project, id).catch(() => $.ui.toast('Không mở được dự án này.'))
+      return openElsewhere($, project, id).catch(() => $.ui.toast(t.projectFailed))
     }
 
     return (
@@ -340,17 +388,17 @@ export const register: Register = on => {
         </Box>
         <Box flexDirection="row" justifyContent="space-between">
           <Text dimColor>
-            {list.length} phiên{isOwn ? '' : ' · mở ở cửa sổ mới'}
+            {t.sessions(list.length)}{isOwn ? '' : t.elsewhere}
           </Text>
           <Button key="new" plain dimColor onPress={() => open()}>
-            + mới
+            {t.newSession}
           </Button>
         </Box>
         <Box flexDirection="column" overflowY="scroll">
-          {list.length === 0 && <Text dimColor>Chưa có phiên nào.</Text>}
+          {list.length === 0 && <Text dimColor>{t.empty}</Text>}
           {list.map(row => {
             const isCurrent = isOwn && row.id === current
-            const when = isCurrent ? 'đang mở' : ago(row.mtimeMs)
+            const when = isCurrent ? t.current : ago(t, row.mtimeMs)
             // A card: the title wraps to two rows at most, the age stays in its own column.
             return (
               <Button

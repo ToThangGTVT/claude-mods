@@ -1,6 +1,34 @@
 {
   "name": "chat-history",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Sidebar listing past chat sessions of any project; press one to resume it",
-  "types": "./types/index.d.ts"
+  "author": {
+    "name": "ThangTQ",
+    "url": "https://github.com/ToThangGTVT"
+  },
+  "homepage": "https://github.com/ToThangGTVT/claude-mods/tree/main/plugins/chat-history",
+  "repository": "https://github.com/ToThangGTVT/claude-mods",
+  "license": "Apache-2.0",
+  "icon": "./.claude-plugin/icon.png",
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "language": {
+      "type": "string",
+      "title": "Language",
+      "description": "The sidebar's language. auto follows Claude Code's language setting, then LC_ALL / LC_MESSAGES / LANG.",
+      "default": "auto",
+      "options": [
+        "auto",
+        "en",
+        "vi",
+        "ja",
+        "ko",
+        "zh",
+        "ru",
+        "de",
+        "fr",
+        "es"
+      ]
+    }
+  }
 }

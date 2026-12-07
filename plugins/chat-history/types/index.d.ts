@@ -20,6 +20,8 @@ declare module 'claude-code' {
       projects: Shaped<ProjectRow[]>
       /** The `dir` of the project the sidebar shows; '' for the session's own. */
       viewed: string
+      /** Whether the person closed the pane; it stays closed until /history-tab. */
+      hidden: boolean
     }
   }
 }
