@@ -1,0 +1,6 @@
+{
+  "name": "chat-history",
+  "version": "0.1.1",
+  "description": "Sidebar listing this project's past chat sessions; press one to resume it",
+  "types": "./types/index.d.ts"
+}

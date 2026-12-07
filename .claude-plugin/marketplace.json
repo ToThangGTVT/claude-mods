@@ -1,0 +1,11 @@
+{
+  "name": "claude-mods",
+  "owner": { "name": "local" },
+  "plugins": [
+    {
+      "name": "chat-history",
+      "source": "./plugins/chat-history",
+      "description": "Sidebar listing this project's past chat sessions; press one to resume it"
+    }
+  ]
+}
