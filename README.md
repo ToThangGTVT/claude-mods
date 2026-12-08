@@ -8,7 +8,7 @@ Các mod cá nhân cho Claude Code (bản chạy trong terminal).
 
 | Thư mục | Là gì |
 | --- | --- |
-| `plugins/chat-history/` | Sidebar "Lịch sử chat": liệt kê tối đa 60 phiên gần nhất của một dự án (đổi dự án bằng ‹ ›), bấm một dòng để mở lại phiên đó. Bấm × để ẩn sidebar, gõ `/history-tab` để hiện lại. Có 9 ngôn ngữ (en, vi, ja, ko, zh, ru, de, fr, es): chọn ở `/config` → `chat-history.language`; `auto` theo cài đặt `language` của Claude Code, rồi `LC_ALL` / `LC_MESSAGES` / `LANG`. |
+| `plugins/chat-history/` | Sidebar "Lịch sử chat": liệt kê tối đa 60 phiên gần nhất của một dự án (đổi dự án bằng ‹ ›), bấm một dòng để mở lại phiên đó. Nút **Push tất cả** nhờ Claude pull về, xem thay đổi, commit từng nhóm thay đổi thành commit riêng rồi push. Bấm × để ẩn sidebar, gõ `/history-tab` để hiện lại. Có 9 ngôn ngữ (en, vi, ja, ko, zh, ru, de, fr, es): chọn ở `/config` → `chat-history.language`; `auto` theo cài đặt `language` của Claude Code, rồi `LC_ALL` / `LC_MESSAGES` / `LANG`. |
 | `statusline/statusline.sh` | Status line: model, tên dự án (nền màu riêng theo tên), thanh context, thanh giới hạn 5 giờ và 7 ngày (xanh dưới 50%, vàng 50–79%, đỏ từ 80%). |
 | `.claude-plugin/marketplace.json` | Biến thư mục này thành một marketplace cục bộ để `claude plugin install` cài từ đây. |
 

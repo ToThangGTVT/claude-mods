@@ -122,3 +122,31 @@ test('a closed sidebar stays closed until /history-tab', { options: { language: 
   expect(opened).toEqual(['chat-history'])
   expect(store.hidden).toBe(false)
 })
+
+test('Push all asks Claude to pull, commit one by one, and push', { options: { language: 'en' } }, async ($, on) => {
+  on('session.info', () => ({ value: { transcriptPath: '/c/projects/p/cur.jsonl' } }))
+  on('session.id', () => ({ value: 'cur' }))
+  on('session.cwd', () => ({ value: '/w/p' }))
+  const sent: { text: string; origin?: { asUser?: boolean } }[] = []
+  on('prompt.submit', (_, e) => {
+    sent.push(e as { text: string; origin?: { asUser?: boolean } })
+    return { text: (e as { text: string }).text }
+  })
+  const toasts: string[] = []
+  on('ui.toast', (_, e) => {
+    toasts.push(String((e as { text?: unknown }).text))
+    return { value: undefined }
+  })
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const button = await ui.find({ type: 'Button', key: 'push-all' })
+  expect(button).toBeDefined()
+  await ui.press({ key: 'push-all' })
+  expect(sent.length).toBe(1)
+  expect(sent[0]?.origin?.asUser).toBe(true)
+  expect(sent[0]?.text).toContain('Pull the current branch')
+  expect(sent[0]?.text).toContain('one commit per unit')
+  expect(sent[0]?.text).toContain('Push the branch')
+  expect(toasts).toEqual(['Asked Claude to commit and push.'])
+  await ui.unmount()
+})

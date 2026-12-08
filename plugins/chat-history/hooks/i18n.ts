@@ -21,6 +21,12 @@ export type Strings = {
   loadSkipped: (why: string) => string
   loadFailed: (why: string) => string
   projectFailed: string
+  /** The button that asks Claude to pull, commit the changes one by one, and push. */
+  pushAll: string
+  /** The toast once the request is sent. */
+  pushSent: string
+  /** The prompt the button sends, as the person's own words. */
+  pushPrompt: string
 }
 
 const en: Strings = {
@@ -45,6 +51,16 @@ const en: Strings = {
   loadSkipped: why => `Couldn't open: ${why}`,
   loadFailed: why => `Couldn't open (is Claude mid-turn or showing a dialog?): ${why}`,
   projectFailed: "Couldn't open this project.",
+  pushAll: "Push all",
+  pushSent: "Asked Claude to commit and push.",
+  pushPrompt: `Push all my changes in this project:
+
+1. Pull the current branch from its upstream. If uncommitted changes block the pull, stash them (untracked files too), pull, then pop the stash. If anything conflicts, stop and tell me.
+2. Look at every change: staged, unstaged and untracked (\`git status\`, \`git diff\`).
+3. Group the changes into logical units and make one commit per unit, staging only that unit's files, each with a clear message in this repository's commit style. Don't commit secrets (.env, credentials, keys) or build output; tell me what you left out.
+4. Push the branch (with \`-u origin <branch>\` if it has no upstream).
+
+Finish with the list of commits you made.`,
 }
 
 const vi: Strings = {
@@ -68,6 +84,16 @@ const vi: Strings = {
   loadSkipped: why => `Không mở được: ${why}`,
   loadFailed: why => `Không mở được (Claude đang chạy lượt hoặc có hộp thoại?): ${why}`,
   projectFailed: 'Không mở được dự án này.',
+  pushAll: "Push tất cả",
+  pushSent: "Đã nhờ Claude commit và push.",
+  pushPrompt: `Push hết thay đổi trong dự án này giúp tôi:
+
+1. Pull nhánh hiện tại từ upstream. Nếu thay đổi chưa commit chặn việc pull thì stash chúng (cả file untracked), pull, rồi pop stash. Có xung đột thì dừng lại và báo tôi.
+2. Xem mọi thay đổi: staged, unstaged và untracked (\`git status\`, \`git diff\`).
+3. Gom thay đổi thành từng nhóm hợp lý và commit riêng mỗi nhóm, chỉ stage file của nhóm đó, message rõ ràng theo kiểu commit của repo này. Không commit bí mật (.env, credentials, key) hay file build; báo tôi những gì bạn bỏ qua.
+4. Push nhánh (thêm \`-u origin <branch>\` nếu nhánh chưa có upstream).
+
+Cuối cùng liệt kê các commit bạn đã tạo.`,
 }
 
 const ja: Strings = {
@@ -91,6 +117,9 @@ const ja: Strings = {
   loadSkipped: why => `開けませんでした: ${why}`,
   loadFailed: why => `開けませんでした(Claude が応答中か、ダイアログが開いていませんか?): ${why}`,
   projectFailed: 'このプロジェクトを開けませんでした。',
+  pushAll: "すべてプッシュ",
+  pushSent: "Claude にコミットとプッシュを依頼しました。",
+  pushPrompt: en.pushPrompt,
 }
 
 const ko: Strings = {
@@ -114,6 +143,9 @@ const ko: Strings = {
   loadSkipped: why => `열 수 없습니다: ${why}`,
   loadFailed: why => `열 수 없습니다 (Claude가 응답 중이거나 대화 상자가 열려 있나요?): ${why}`,
   projectFailed: '이 프로젝트를 열 수 없습니다.',
+  pushAll: "모두 푸시",
+  pushSent: "Claude에게 커밋과 푸시를 요청했습니다.",
+  pushPrompt: en.pushPrompt,
 }
 
 const zh: Strings = {
@@ -137,6 +169,9 @@ const zh: Strings = {
   loadSkipped: why => `无法打开:${why}`,
   loadFailed: why => `无法打开(Claude 正在回复或有对话框打开?):${why}`,
   projectFailed: '无法打开此项目。',
+  pushAll: "全部推送",
+  pushSent: "已请 Claude 提交并推送。",
+  pushPrompt: en.pushPrompt,
 }
 
 const ru: Strings = {
@@ -160,6 +195,9 @@ const ru: Strings = {
   loadSkipped: why => `Не удалось открыть: ${why}`,
   loadFailed: why => `Не удалось открыть (Claude отвечает или открыт диалог?): ${why}`,
   projectFailed: 'Не удалось открыть этот проект.',
+  pushAll: "Отправить всё",
+  pushSent: "Claude попросили сделать коммиты и push.",
+  pushPrompt: en.pushPrompt,
 }
 
 const de: Strings = {
@@ -184,6 +222,9 @@ const de: Strings = {
   loadFailed: why =>
     `Konnte nicht geöffnet werden (antwortet Claude gerade oder ist ein Dialog offen?): ${why}`,
   projectFailed: 'Dieses Projekt konnte nicht geöffnet werden.',
+  pushAll: "Alles pushen",
+  pushSent: "Claude wurde gebeten, zu committen und zu pushen.",
+  pushPrompt: en.pushPrompt,
 }
 
 const fr: Strings = {
@@ -208,6 +249,9 @@ const fr: Strings = {
   loadFailed: why =>
     `Impossible d'ouvrir (Claude est-il en train de répondre ou une boîte de dialogue est-elle ouverte ?) : ${why}`,
   projectFailed: "Impossible d'ouvrir ce projet.",
+  pushAll: "Tout pousser",
+  pushSent: "Claude va committer et pousser.",
+  pushPrompt: en.pushPrompt,
 }
 
 const es: Strings = {
@@ -231,6 +275,9 @@ const es: Strings = {
   loadSkipped: why => `No se pudo abrir: ${why}`,
   loadFailed: why => `No se pudo abrir (¿Claude está respondiendo o hay un diálogo abierto?): ${why}`,
   projectFailed: 'No se pudo abrir este proyecto.',
+  pushAll: "Subir todo",
+  pushSent: "Se pidió a Claude hacer commit y push.",
+  pushPrompt: en.pushPrompt,
 }
 
 export const STRINGS = { en, vi, ja, ko, zh, ru, de, fr, es }

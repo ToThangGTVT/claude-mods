@@ -11,6 +11,10 @@ const MAX_SESSIONS = 60
 const MAX_PROJECTS = 40
 // The session's age: a theme key, dimmed, so it reads apart from the grey titles.
 const AGE_COLOR = 'suggestion'
+// The Push all bar: grey, black under the pointer, white text.
+const PUSH_BG = '#5c5c5c'
+const PUSH_BG_HOVER = '#000000'
+const PUSH_FG = '#ffffff'
 const HEAD_BYTES = 96 * 1024
 const TAIL_BYTES = 64 * 1024
 
@@ -286,6 +290,21 @@ async function reopen($: EngineInterface): Promise<void> {
   await $.ui.open({ id: PANE, title: (await strings($)).title, columns: COLUMNS })
 }
 
+// Asks Claude, as the person, to pull, commit the changes one unit at a time, and push.
+async function pushAll($: EngineInterface): Promise<void> {
+  const t = await strings($)
+  try {
+    const result = await $.prompt.submit({
+      text: t.pushPrompt,
+      asUser: true,
+      consent: 'Pressed Push all in the chat history sidebar',
+    })
+    $.ui.toast(result.drop === undefined ? t.pushSent : t.loadSkipped(result.drop))
+  } catch (err) {
+    $.ui.toast(t.loadSkipped(err instanceof Error ? err.message : String(err)))
+  }
+}
+
 async function refreshAll($: EngineInterface): Promise<void> {
   await refreshProjects($).catch(() => undefined)
   await refresh($).catch(() => undefined)
@@ -371,6 +390,7 @@ export const register: Register = (on, options) => {
     }
 
     return (
+      // No height here: the scrolling list takes the rows left, and the Push all bar under it stays put.
       <Box flexDirection="column">
         <Box flexDirection="row" justifyContent="space-between">
           <Box flexDirection="row">
@@ -428,6 +448,20 @@ export const register: Register = (on, options) => {
             )
           })}
         </Box>
+        {isOwn && (
+          // Pinned under the list: grey at rest, black under the pointer.
+          <Box
+            key="push-bar"
+            flexShrink={0}
+            justifyContent="center"
+            backgroundColor={PUSH_BG}
+            hover={{ backgroundColor: PUSH_BG_HOVER }}
+          >
+            <Button key="push-all" plain hover={{ color: PUSH_FG }} onPress={() => pushAll($)}>
+              <Text color={PUSH_FG}>{t.pushAll}</Text>
+            </Button>
+          </Box>
+        )}
       </Box>
     )
   })
