@@ -1,12 +1,14 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { ProjectRow, SessionRow } from '../types'
+import type { DiffFile, DiffView, Patch, ProjectRow, SessionRow } from '../types'
 import { type Lang, type Strings, STRINGS, matchLang } from './i18n.js'
 
 const PANE = 'chat-history'
 // Dock width in terminal columns: about half the default share (the engine's floor is 24).
 const COLUMNS = 36
+// The Diff tab asks for the widest dock: the engine holds it to 45% of the terminal.
+const DIFF_COLUMNS = 400
 const MAX_SESSIONS = 60
 const MAX_PROJECTS = 40
 // The session's age: a theme key, dimmed, so it reads apart from the grey titles.
@@ -15,6 +17,13 @@ const AGE_COLOR = 'suggestion'
 const PUSH_BG = '#5c5c5c'
 const PUSH_BG_HOVER = '#000000'
 const PUSH_FG = '#ffffff'
+// A tab: grey under the one shown, as the Push all bar.
+const TAB_BG = PUSH_BG
+// The most of one file's diff the sidebar shows, in whole hunks: a cut hunk does not parse.
+const MAX_PATCH_LINES = 800
+const MAX_PATCH_CHARS = 90_000
+// git's empty tree, the base of a repository with no commit yet.
+const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
 const HEAD_BYTES = 96 * 1024
 const TAIL_BYTES = 64 * 1024
 
@@ -30,6 +39,12 @@ const projects = atom({ plugin: 'chat-history', key: 'projects' } as const, [], 
 const viewed = atom({ plugin: 'chat-history', key: 'viewed' } as const, '')
 // Whether the person closed the pane: it stays closed until /history-tab.
 const hidden = atom({ plugin: 'chat-history', key: 'hidden' } as const, false)
+// The tab shown.
+const tab = atom({ plugin: 'chat-history', key: 'tab' } as const, 'history')
+// The uncommitted changes of the project in view.
+const diff = atom({ plugin: 'chat-history', key: 'diff' } as const, null, { shape: 'diff-1' })
+// The changed file shown open, with its hunks.
+const patch = atom({ plugin: 'chat-history', key: 'patch' } as const, null, { shape: 'patch-1' })
 
 // Parsed rows by file path, kept while the file's mtime stays the same.
 const cache = new Map<string, { mtimeMs: number; row: SessionRow | null }>()
@@ -236,6 +251,130 @@ async function refreshProjects($: EngineInterface): Promise<void> {
   await update($, projects, () => kept)
 }
 
+// The working directory of the project in view; undefined when no transcript says it.
+async function viewedCwd($: EngineInterface): Promise<string | undefined> {
+  const at = await where($)
+  const shown = await read($, viewed)
+  if (!at || !shown || shown === at.ownDir) return $.session.cwd()
+  return (await read($, projects)).find(p => p.dir === shown)?.cwd
+}
+
+const git = ($: EngineInterface, cwd: string, args: string[]) =>
+  $.process.run(['git', '-c', 'core.quotepath=off', ...args], { cwd, timeoutMs: 15_000 })
+
+// What `git diff` compares the working tree with: HEAD, or nothing before a first commit.
+async function base($: EngineInterface, cwd: string): Promise<string> {
+  const head = await git($, cwd, ['rev-parse', '--verify', '--quiet', 'HEAD'])
+  return head.exitCode === 0 ? 'HEAD' : EMPTY_TREE
+}
+
+// The changes since the last commit, staged or not, and the files git does not track.
+async function readDiff($: EngineInterface, cwd: string): Promise<DiffView> {
+  const status = await git($, cwd, ['status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all'])
+  if (status.exitCode !== 0) return { cwd, isRepo: false, files: [] }
+  const letters = new Map<string, string>()
+  const untracked: string[] = []
+  for (const entry of status.stdout.split('\0')) {
+    if (entry.length < 4) continue
+    const xy = entry.slice(0, 2)
+    const path = entry.slice(3)
+    if (xy === '??') untracked.push(path)
+    else letters.set(path, xy[0] !== ' ' ? xy[0]! : xy[1]!)
+  }
+
+  const files: DiffFile[] = []
+  const stats = await git($, cwd, ['diff', await base($, cwd), '--numstat', '-z', '--no-renames'])
+  for (const entry of stats.stdout.split('\0')) {
+    const [a, r, ...rest] = entry.split('\t')
+    const path = rest.join('\t')
+    if (!path) continue
+    files.push({
+      path,
+      status: letters.get(path) ?? 'M',
+      added: a === '-' ? null : Number(a),
+      removed: r === '-' ? null : Number(r),
+    })
+  }
+  for (const path of untracked) {
+    let added: number | null = null
+    try {
+      const text = await $.fs.read(`${cwd}/${path}`, { length: 256 * 1024 })
+      if (!text.includes('\0')) added = text.length === 0 ? 0 : text.split('\n').length - (text.endsWith('\n') ? 1 : 0)
+    } catch {
+      // unreadable: shown without a count
+    }
+    files.push({ path, status: '?', added, removed: added === null ? null : 0 })
+  }
+  files.sort((a, b) => a.path.localeCompare(b.path))
+  return { cwd, isRepo: true, files }
+}
+
+// One file's hunks, headers left out.
+async function readPatch($: EngineInterface, cwd: string, file: DiffFile): Promise<Patch> {
+  const result =
+    file.status === '?'
+      ? await git($, cwd, ['diff', '--no-index', '--', '/dev/null', file.path])
+      : await git($, cwd, ['diff', await base($, cwd), '--no-renames', '--', file.path])
+  const all = result.stdout.split('\n')
+  if (all[all.length - 1] === '') all.pop()
+  const first = all.findIndex(l => l.startsWith('@@') || l.startsWith('Binary'))
+  const lines = first < 0 ? [] : all.slice(first)
+  // Whole hunks, while they fit.
+  const hunks: string[][] = []
+  for (const line of lines) {
+    if (line.startsWith('@@') || hunks.length === 0) hunks.push([line])
+    else hunks[hunks.length - 1]!.push(line)
+  }
+  const kept: string[] = []
+  let chars = 0
+  for (const hunk of hunks) {
+    const size = hunk.reduce((n, l) => n + l.length + 1, 0)
+    if (kept.length + hunk.length > MAX_PATCH_LINES && kept.length > 0) break
+    if (chars + size > MAX_PATCH_CHARS) break
+    kept.push(...hunk)
+    chars += size
+  }
+  return { path: file.path, lines: kept, more: lines.length - kept.length }
+}
+
+async function refreshDiff($: EngineInterface): Promise<void> {
+  const cwd = await viewedCwd($)
+  const view = cwd === undefined ? null : await readDiff($, cwd)
+  await update($, diff, () => view)
+  // Keep the open file's hunks current; close it once it has no change left.
+  const open = await read($, patch)
+  if (open === null) return
+  const file = view?.files.find(f => f.path === open.path)
+  const next = file && cwd !== undefined ? await readPatch($, cwd, file) : null
+  await update($, patch, () => next)
+}
+
+// Opens a file's hunks under its row, or closes them.
+async function toggleFile($: EngineInterface, file: DiffFile): Promise<void> {
+  const open = await read($, patch)
+  if (open?.path === file.path) {
+    await update($, patch, () => null)
+    return
+  }
+  const cwd = (await read($, diff))?.cwd
+  if (cwd === undefined) return
+  const next = await readPatch($, cwd, file)
+  await update($, patch, () => next)
+  // Bring the file's row, its hunks under it, to the top of the list. Wait for the redraw
+  // first: closing a file above it moves the row.
+  await $.clock.sleep(30).catch(() => undefined)
+  await $.ui.scroll({ to: { key: fileKey(file.path) }, in: PANE, block: 'start' }).catch(() => undefined)
+}
+
+const fileKey = (path: string) => `f-${path}`
+
+async function showTab($: EngineInterface, which: 'history' | 'diff'): Promise<void> {
+  await update($, tab, () => which)
+  // Wide for reading diffs, narrow again for the session list.
+  await reopen($).catch(() => undefined)
+  if (which === 'diff') await refreshDiff($).catch(() => undefined)
+}
+
 // Shows the project `delta` steps along the list, wrapping around.
 async function step($: EngineInterface, delta: number): Promise<void> {
   const at = await where($)
@@ -246,7 +385,9 @@ async function step($: EngineInterface, delta: number): Promise<void> {
   const target = list[(index + delta + list.length) % list.length]
   if (target === undefined) return
   await update($, viewed, () => (target.dir === at.ownDir ? '' : target.dir))
+  await update($, patch, () => null)
   await refresh($)
+  if ((await read($, tab)) === 'diff') await refreshDiff($).catch(() => undefined)
 }
 
 const shellQuote = (text: string) => `'${text.replace(/'/g, `'\\''`)}'`
@@ -287,7 +428,8 @@ async function openElsewhere($: EngineInterface, project: ProjectRow, id?: strin
 // Opens the pane again, unless the person closed it.
 async function reopen($: EngineInterface): Promise<void> {
   if (await read($, hidden)) return
-  await $.ui.open({ id: PANE, title: (await strings($)).title, columns: COLUMNS })
+  const columns = (await read($, tab)) === 'diff' ? DIFF_COLUMNS : COLUMNS
+  await $.ui.open({ id: PANE, title: (await strings($)).title, columns })
 }
 
 // Asks Claude, as the person, to pull, commit the changes one unit at a time, and push.
@@ -308,6 +450,7 @@ async function pushAll($: EngineInterface): Promise<void> {
 async function refreshAll($: EngineInterface): Promise<void> {
   await refreshProjects($).catch(() => undefined)
   await refresh($).catch(() => undefined)
+  await refreshDiff($).catch(() => undefined)
 }
 
 export const register: Register = (on, options) => {
@@ -341,7 +484,11 @@ export const register: Register = (on, options) => {
 
   on('turn.complete', async ($, e, next) => {
     const done = await next(e)
-    if (e.agentId === undefined) void refresh($).catch(() => undefined)
+    if (e.agentId === undefined) {
+      void refresh($).catch(() => undefined)
+      // Claude may have changed files this turn.
+      void refreshDiff($).catch(() => undefined)
+    }
     return done
   })
 
@@ -354,7 +501,7 @@ export const register: Register = (on, options) => {
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Text, Button } = $.ui.resolve(e)
+    const { Box, Text, Button, Code } = $.ui.resolve(e)
     const t = await strings($)
     const at = await where($)
     const list = await read($, sessions)
@@ -389,9 +536,152 @@ export const register: Register = (on, options) => {
       return openElsewhere($, project, id).catch(() => $.ui.toast(t.projectFailed))
     }
 
+    const shownTab = await read($, tab)
+    const changes = await read($, diff)
+    const openPatch = await read($, patch)
+
+    const tabButton = (which: 'history' | 'diff', label: string) => {
+      const isShown = shownTab === which
+      return (
+        <Box
+          key={`tab-${which}`}
+          flexGrow={1}
+          justifyContent="center"
+          backgroundColor={isShown ? TAB_BG : undefined}
+          hover={{ backgroundColor: PUSH_BG_HOVER }}
+        >
+          <Button key={`tab-${which}`} plain hover={{ color: PUSH_FG }} onPress={() => showTab($, which)}>
+            <Text bold={isShown} dimColor={!isShown} color={isShown ? PUSH_FG : undefined}>
+              {label}
+            </Text>
+          </Button>
+        </Box>
+      )
+    }
+
+    const diffCount = changes?.files.length ?? 0
+    const added = changes?.files.reduce((n, f) => n + (f.added ?? 0), 0) ?? 0
+    const removed = changes?.files.reduce((n, f) => n + (f.removed ?? 0), 0) ?? 0
+
+    const historyHead = (
+      <Box flexDirection="row" justifyContent="space-between">
+        <Text dimColor>
+          {t.sessions(list.length)}{isOwn ? '' : t.elsewhere}
+        </Text>
+        <Button key="new" plain dimColor onPress={() => open()}>
+          {t.newSession}
+        </Button>
+      </Box>
+    )
+
+    const historyList = (
+      <Box flexDirection="column" overflowY="scroll">
+        {list.length === 0 && <Text dimColor>{t.empty}</Text>}
+        {list.map(row => {
+          const isCurrent = isOwn && row.id === current
+          const when = isCurrent ? t.current : ago(t, row.mtimeMs)
+          // A card: the title wraps to two rows at most, the age stays in its own column.
+          return (
+            <Button
+              key={`s-${row.id}`}
+              label={row.title}
+              plain
+              onPress={() => (isCurrent ? undefined : open(row.id))}
+            >
+              <Box flexDirection="row">
+                <Box flexShrink={0}>
+                  <Text bold={isCurrent} dimColor={!isCurrent}>
+                    {isCurrent ? '● ' : '○ '}
+                  </Text>
+                </Box>
+                <Box flexGrow={1} flexShrink={1}>
+                  <Text bold={isCurrent} dimColor={!isCurrent} maxLines={2}>
+                    {row.title}
+                  </Text>
+                </Box>
+                <Box flexShrink={0} marginLeft={1}>
+                  <Text color={AGE_COLOR} dimColor>
+                    {when}
+                  </Text>
+                </Box>
+              </Box>
+            </Button>
+          )
+        })}
+      </Box>
+    )
+
+    const diffHead = (
+      <Box flexDirection="row">
+        <Text dimColor>{`${t.files(diffCount)} `}</Text>
+        <Text color="success">{`+${added} `}</Text>
+        <Text color="error">{`−${removed}`}</Text>
+      </Box>
+    )
+
+    const statusColor = (status: string) =>
+      status === '?' || status === 'A' ? 'success' : status === 'D' ? 'error' : 'warning'
+
+    const diffList = (
+      <Box flexDirection="column" overflowY="scroll">
+        {changes === null && project !== undefined && !isOwn && (
+          <Text dimColor>{t.noCwd(project.name)}</Text>
+        )}
+        {changes !== null && !changes.isRepo && <Text dimColor>{t.notRepo}</Text>}
+        {changes !== null && changes.isRepo && diffCount === 0 && <Text dimColor>{t.noChanges}</Text>}
+        {changes?.files.map(file => {
+          const isOpen = openPatch?.path === file.path
+          return (
+            <Box key={`d-${file.path}`} flexDirection="column">
+              <Button key={fileKey(file.path)} label={file.path} plain onPress={() => toggleFile($, file)}>
+                <Box flexDirection="row">
+                  <Box flexShrink={0}>
+                    <Text color={statusColor(file.status)}>{`${isOpen ? '▾' : '▸'}${file.status} `}</Text>
+                  </Box>
+                  <Box flexGrow={1} flexShrink={1}>
+                    <Text bold={isOpen} wrap="truncate-start">
+                      {file.path}
+                    </Text>
+                  </Box>
+                  <Box flexShrink={0} marginLeft={1}>
+                    {file.added === null ? (
+                      <Text dimColor>{t.binary}</Text>
+                    ) : file.status === '?' ? (
+                      <Text color="success">{`${t.untracked} +${file.added}`}</Text>
+                    ) : (
+                      <Box flexDirection="row">
+                        <Text color="success">{`+${file.added} `}</Text>
+                        <Text color="error">{`−${file.removed}`}</Text>
+                      </Box>
+                    )}
+                  </Box>
+                </Box>
+              </Button>
+              {isOpen &&
+                (openPatch.lines[0]?.startsWith('@@') ? (
+                  // Drawn as Claude Code draws an edit: line numbers, add and remove colours, syntax.
+                  <Code key={`p-${file.path}`} format="diff" path={file.path} source={openPatch.lines.join('\n')} />
+                ) : (
+                  openPatch.lines.map((line, i) => (
+                    <Text key={`l-${i}`} dimColor>
+                      {line}
+                    </Text>
+                  ))
+                ))}
+              {isOpen && openPatch.more > 0 && <Text dimColor>{t.moreLines(openPatch.more)}</Text>}
+            </Box>
+          )
+        })}
+      </Box>
+    )
+
     return (
       // No height here: the scrolling list takes the rows left, and the Push all bar under it stays put.
       <Box flexDirection="column">
+        <Box flexDirection="row">
+          {tabButton('history', t.tabHistory)}
+          {tabButton('diff', diffCount > 0 ? `${t.tabDiff} ${diffCount}` : t.tabDiff)}
+        </Box>
         <Box flexDirection="row" justifyContent="space-between">
           <Box flexDirection="row">
             <Button key="prev" plain onPress={() => step($, -1)}>
@@ -406,48 +696,8 @@ export const register: Register = (on, options) => {
             ↻
           </Button>
         </Box>
-        <Box flexDirection="row" justifyContent="space-between">
-          <Text dimColor>
-            {t.sessions(list.length)}{isOwn ? '' : t.elsewhere}
-          </Text>
-          <Button key="new" plain dimColor onPress={() => open()}>
-            {t.newSession}
-          </Button>
-        </Box>
-        <Box flexDirection="column" overflowY="scroll">
-          {list.length === 0 && <Text dimColor>{t.empty}</Text>}
-          {list.map(row => {
-            const isCurrent = isOwn && row.id === current
-            const when = isCurrent ? t.current : ago(t, row.mtimeMs)
-            // A card: the title wraps to two rows at most, the age stays in its own column.
-            return (
-              <Button
-                key={`s-${row.id}`}
-                label={row.title}
-                plain
-                onPress={() => (isCurrent ? undefined : open(row.id))}
-              >
-                <Box flexDirection="row">
-                  <Box flexShrink={0}>
-                    <Text bold={isCurrent} dimColor={!isCurrent}>
-                      {isCurrent ? '● ' : '○ '}
-                    </Text>
-                  </Box>
-                  <Box flexGrow={1} flexShrink={1}>
-                    <Text bold={isCurrent} dimColor={!isCurrent} maxLines={2}>
-                      {row.title}
-                    </Text>
-                  </Box>
-                  <Box flexShrink={0} marginLeft={1}>
-                    <Text color={AGE_COLOR} dimColor>
-                      {when}
-                    </Text>
-                  </Box>
-                </Box>
-              </Button>
-            )
-          })}
-        </Box>
+        {shownTab === 'diff' ? diffHead : historyHead}
+        {shownTab === 'diff' ? diffList : historyList}
         {isOwn && (
           // Pinned under the list: grey at rest, black under the pointer.
           <Box

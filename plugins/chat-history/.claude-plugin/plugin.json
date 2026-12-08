@@ -1,6 +1,6 @@
 {
   "name": "chat-history",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Sidebar listing past chat sessions of any project; press one to resume it",
   "author": {
     "name": "ThangTQ",

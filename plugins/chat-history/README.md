@@ -8,6 +8,7 @@ A sidebar for Claude Code that lists your past chat sessions. Press one to resum
 
 - Opens a **Chat history** pane beside the conversation when a session starts. Its **×** hides it; type `/history-tab` to show it again, at any terminal width.
 - Lists up to 60 recent sessions of a project, newest first, each with its title and how long ago it was used.
+- Two tabs: **History** (the sessions) and **Diff**, the project's uncommitted changes: every changed or new file with the lines added and removed. Press a file to open its hunks under it, drawn as Claude Code draws an edit (line numbers, added and removed lines in colour, syntax highlighting); press it again to close them. The diff refreshes when Claude finishes a turn, and with **↻**. While **Diff** is shown the sidebar widens to the most the terminal allows (45% of its width), and narrows again on **History**.
 - **‹ ›** step through every project that has saved sessions.
 - Pressing a session of the current project swaps it in, as `/resume` would. Pressing **+ new** starts an empty conversation.
 - **Push all** (at the bottom of the sidebar, for the current project) asks Claude, as your own prompt, to pull the branch, look at every change, commit them in separate logical commits, and push. It waits for the turn under way to finish.
@@ -29,6 +30,7 @@ On your machine it:
 - keeps the list in the session's plugin state, which is not written anywhere else;
 - reads the `LC_ALL`, `LC_MESSAGES` and `LANG` environment variables and Claude Code's `language` setting to choose a language;
 - sends a prompt to Claude in the current session when you press **Push all**; Claude then runs `git` as you would ask it to;
+- runs `git status` and `git diff` in the project shown, to fill the **Diff** tab, and reads the start of each new file there to count its lines;
 - on macOS, runs `osascript` to open a Terminal window when you press a session of another project; elsewhere it copies the command to the clipboard.
 
 ## Development

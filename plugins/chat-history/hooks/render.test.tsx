@@ -105,7 +105,7 @@ test('a closed sidebar stays closed until /history-tab', { options: { language: 
   let version = 1
   on('state.get', (_, e) => {
     const key = (e as { key: string }).key
-    return key in store ? { value: { value: store[key], version } } : { value: undefined }
+    return key in store ? { value: { value: store[key], version } } : { value: { value: undefined, version: 0 } }
   })
   on('state.set', (_, e) => {
     const { key, value } = e as { key: string; value: unknown }
@@ -148,5 +148,114 @@ test('Push all asks Claude to pull, commit one by one, and push', { options: { l
   expect(sent[0]?.text).toContain('one commit per unit')
   expect(sent[0]?.text).toContain('Push the branch')
   expect(toasts).toEqual(['Asked Claude to commit and push.'])
+  await ui.unmount()
+})
+
+test('the Diff tab lists changed files and opens one to its hunks', { options: { language: 'en' } }, async ($, on) => {
+  on('session.info', () => ({ value: { transcriptPath: '/c/projects/p/cur.jsonl' } }))
+  on('session.id', () => ({ value: 'cur' }))
+  on('session.cwd', () => ({ value: '/w/p' }))
+  const store: Record<string, unknown> = {
+    tab: 'diff',
+    diff: {
+      shape: 'diff-1',
+      value: {
+        cwd: '/w/p',
+        isRepo: true,
+        files: [
+          { path: 'hooks/register.tsx', status: 'M', added: 12, removed: 3 },
+          { path: 'notes.md', status: '?', added: 4, removed: 0 },
+        ],
+      },
+    },
+    patch: { shape: 'patch-1', value: null },
+    sessions: { shape: 'sessions-1', value: [] },
+    projects: { shape: 'projects-1', value: [{ dir: 'p', cwd: '/w/p', name: 'p', mtimeMs: 1 }] },
+    viewed: '',
+  }
+  let version = 1
+  on('state.get', (_, e) => {
+    const key = (e as { key: string }).key
+    return key in store ? { value: { value: store[key], version } } : { value: { value: undefined, version: 0 } }
+  })
+  on('state.set', (_, e) => {
+    const { key, value } = e as { key: string; value: unknown }
+    store[key] = value
+    version += 1
+    return { value: { isSet: true, version } }
+  })
+  // The test engine answers no ui.scroll: the row is brought up on a real surface only.
+  on('clock.sleep', () => ({ value: undefined }))
+  const runs: string[][] = []
+  on('process.run', (_, e) => {
+    const argv = (e as { argv: string[] }).argv
+    runs.push(argv)
+    if (argv.includes('rev-parse')) return { value: { exitCode: 0, stdout: 'abc\n', stderr: '' } }
+    return {
+      value: {
+        exitCode: 0,
+        stdout: 'diff --git a/x b/x\nindex 1..2\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old line\n+new line\n',
+        stderr: '',
+      },
+    }
+  })
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: '2 files ' }))?.text).toBe('2 files ')
+  expect((await ui.find({ type: 'Text', text: '+16 ' }))?.text).toBe('+16 ')
+  expect((await ui.find({ type: 'Text', text: 'hooks/register.tsx' }))?.text).toBe('hooks/register.tsx')
+  expect(await ui.find({ type: 'Button', key: 'tab-history' })).toBeDefined()
+
+  await ui.press({ key: 'f-hooks/register.tsx' })
+  expect(runs.some(a => a.includes('--') && a.includes('hooks/register.tsx'))).toBe(true)
+  expect((store.patch as { value: { lines: string[] } }).value.lines).toEqual(['@@ -1 +1 @@', '-old line', '+new line'])
+  await ui.redraw()
+  const code = await ui.find({ type: 'Code' })
+  expect(code?.props).toMatchObject({
+    format: 'diff',
+    path: 'hooks/register.tsx',
+    source: '@@ -1 +1 @@\n-old line\n+new line',
+  })
+  await ui.unmount()
+})
+
+test('the Diff tab widens the dock, History narrows it again', { options: { language: 'en' } }, async ($, on) => {
+  on('session.info', () => ({ value: { transcriptPath: '/c/projects/p/cur.jsonl' } }))
+  on('session.id', () => ({ value: 'cur' }))
+  on('session.cwd', () => ({ value: '/w/p' }))
+  on('process.run', () => ({ value: { exitCode: 0, stdout: '', stderr: '' } }))
+  on('fs.list', () => ({ value: [] }))
+  const store: Record<string, unknown> = {
+    tab: 'history',
+    sessions: { shape: 'sessions-1', value: [] },
+    projects: { shape: 'projects-1', value: [] },
+    viewed: '',
+    hidden: false,
+    diff: { shape: 'diff-1', value: null },
+    patch: { shape: 'patch-1', value: null },
+  }
+  let version = 1
+  on('state.get', (_, e) => {
+    const key = (e as { key: string }).key
+    return key in store ? { value: { value: store[key], version } } : { value: { value: undefined, version: 0 } }
+  })
+  on('state.set', (_, e) => {
+    const { key, value } = e as { key: string; value: unknown }
+    store[key] = value
+    version += 1
+    return { value: { isSet: true, version } }
+  })
+  const widths: (number | undefined)[] = []
+  on('ui.open', (_, e) => {
+    widths.push((e as { columns?: number }).columns)
+    return { value: { isPlaced: true } }
+  })
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'tab-diff' })
+  expect(store.tab).toBe('diff')
+  await ui.press({ key: 'tab-history' })
+  expect(store.tab).toBe('history')
+  expect(widths).toEqual([400, 36])
   await ui.unmount()
 })

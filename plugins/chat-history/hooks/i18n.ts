@@ -27,6 +27,16 @@ export type Strings = {
   pushSent: string
   /** The prompt the button sends, as the person's own words. */
   pushPrompt: string
+  /** The two tabs: past sessions, and the project's uncommitted changes. */
+  tabHistory: string
+  tabDiff: string
+  files: (n: number) => string
+  noChanges: string
+  notRepo: string
+  /** A file git does not track yet. */
+  untracked: string
+  binary: string
+  moreLines: (n: number) => string
 }
 
 const en: Strings = {
@@ -61,6 +71,14 @@ const en: Strings = {
 4. Push the branch (with \`-u origin <branch>\` if it has no upstream).
 
 Finish with the list of commits you made.`,
+  tabHistory: 'History',
+  tabDiff: 'Diff',
+  files: n => `${n} file${n === 1 ? '' : 's'}`,
+  noChanges: 'No changes.',
+  notRepo: 'Not a git repository.',
+  untracked: 'new',
+  binary: 'binary',
+  moreLines: n => `… ${n} more lines`,
 }
 
 const vi: Strings = {
@@ -94,6 +112,14 @@ const vi: Strings = {
 4. Push nhánh (thêm \`-u origin <branch>\` nếu nhánh chưa có upstream).
 
 Cuối cùng liệt kê các commit bạn đã tạo.`,
+  tabHistory: 'Lịch sử',
+  tabDiff: 'Diff',
+  files: n => `${n} tệp`,
+  noChanges: 'Không có thay đổi.',
+  notRepo: 'Không phải repo git.',
+  untracked: 'mới',
+  binary: 'nhị phân',
+  moreLines: n => `… còn ${n} dòng`,
 }
 
 const ja: Strings = {
@@ -120,6 +146,14 @@ const ja: Strings = {
   pushAll: "すべてプッシュ",
   pushSent: "Claude にコミットとプッシュを依頼しました。",
   pushPrompt: en.pushPrompt,
+  tabHistory: '履歴',
+  tabDiff: '差分',
+  files: n => `${n} ファイル`,
+  noChanges: '変更はありません。',
+  notRepo: 'git リポジトリではありません。',
+  untracked: '新規',
+  binary: 'バイナリ',
+  moreLines: n => `… 残り ${n} 行`,
 }
 
 const ko: Strings = {
@@ -146,6 +180,14 @@ const ko: Strings = {
   pushAll: "모두 푸시",
   pushSent: "Claude에게 커밋과 푸시를 요청했습니다.",
   pushPrompt: en.pushPrompt,
+  tabHistory: '기록',
+  tabDiff: '변경',
+  files: n => `파일 ${n}개`,
+  noChanges: '변경 사항이 없습니다.',
+  notRepo: 'git 저장소가 아닙니다.',
+  untracked: '새 파일',
+  binary: '바이너리',
+  moreLines: n => `… ${n}줄 더`,
 }
 
 const zh: Strings = {
@@ -172,6 +214,14 @@ const zh: Strings = {
   pushAll: "全部推送",
   pushSent: "已请 Claude 提交并推送。",
   pushPrompt: en.pushPrompt,
+  tabHistory: '历史',
+  tabDiff: '差异',
+  files: n => `${n} 个文件`,
+  noChanges: '没有更改。',
+  notRepo: '不是 git 仓库。',
+  untracked: '新',
+  binary: '二进制',
+  moreLines: n => `… 还有 ${n} 行`,
 }
 
 const ru: Strings = {
@@ -198,6 +248,14 @@ const ru: Strings = {
   pushAll: "Отправить всё",
   pushSent: "Claude попросили сделать коммиты и push.",
   pushPrompt: en.pushPrompt,
+  tabHistory: 'История',
+  tabDiff: 'Diff',
+  files: n => `файлов: ${n}`,
+  noChanges: 'Изменений нет.',
+  notRepo: 'Не git-репозиторий.',
+  untracked: 'новый',
+  binary: 'бинарный',
+  moreLines: n => `… ещё строк: ${n}`,
 }
 
 const de: Strings = {
@@ -225,6 +283,14 @@ const de: Strings = {
   pushAll: "Alles pushen",
   pushSent: "Claude wurde gebeten, zu committen und zu pushen.",
   pushPrompt: en.pushPrompt,
+  tabHistory: 'Verlauf',
+  tabDiff: 'Diff',
+  files: n => `${n} ${n === 1 ? 'Datei' : 'Dateien'}`,
+  noChanges: 'Keine Änderungen.',
+  notRepo: 'Kein Git-Repository.',
+  untracked: 'neu',
+  binary: 'binär',
+  moreLines: n => `… ${n} weitere Zeilen`,
 }
 
 const fr: Strings = {
@@ -252,6 +318,14 @@ const fr: Strings = {
   pushAll: "Tout pousser",
   pushSent: "Claude va committer et pousser.",
   pushPrompt: en.pushPrompt,
+  tabHistory: 'Historique',
+  tabDiff: 'Diff',
+  files: n => `${n} fichier${n > 1 ? 's' : ''}`,
+  noChanges: 'Aucune modification.',
+  notRepo: 'Pas un dépôt git.',
+  untracked: 'nouveau',
+  binary: 'binaire',
+  moreLines: n => `… ${n} lignes de plus`,
 }
 
 const es: Strings = {
@@ -278,6 +352,14 @@ const es: Strings = {
   pushAll: "Subir todo",
   pushSent: "Se pidió a Claude hacer commit y push.",
   pushPrompt: en.pushPrompt,
+  tabHistory: 'Historial',
+  tabDiff: 'Diff',
+  files: n => `${n} archivo${n === 1 ? '' : 's'}`,
+  noChanges: 'Sin cambios.',
+  notRepo: 'No es un repositorio git.',
+  untracked: 'nuevo',
+  binary: 'binario',
+  moreLines: n => `… ${n} líneas más`,
 }
 
 export const STRINGS = { en, vi, ja, ko, zh, ru, de, fr, es }
